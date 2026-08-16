@@ -66,3 +66,41 @@ export { train } from './train.js';
 
 export type { CompatClientOptions } from './clients.js';
 export { OpenAICompatClient, AnthropicCompatClient } from './clients.js';
+
+export type {
+  BooleanClassifierResultV1,
+  RankingClassifierItemV1,
+  RankingClassifierResultV1,
+  ClassifierResultV1,
+  BooleanClassifierExpectedV1,
+  RankingClassifierExpectedV1,
+  ClassifierExpectedV1,
+  ClassifierEvalConfigV1,
+  BooleanClassifierMetricsV1,
+  RankingClassifierMetricsV1,
+  ClassifierMetricsV1,
+  ClassifierScoreV1,
+  BooleanClassifierCaseV1,
+  RankingClassifierCaseV1,
+  ClassifierCaseV1,
+  BooleanClassifierBatchMetricsV1,
+  RankingClassifierBatchMetricsV1,
+  ClassifierValidationIssue,
+  ClassifierValidationResult,
+} from './classifier.js';
+export {
+  CLASSIFIER_RESULT_V1_SCHEMA,
+  classifierResultV1Schema,
+  ClassifierValidationError,
+  validateClassifierResultV1,
+  parseClassifierResultV1,
+  validateClassifierExpectedV1,
+  parseClassifierExpectedV1,
+  scoreClassifierResult,
+  aggregateBooleanClassifierMetrics,
+  aggregateRankingClassifierMetrics,
+  aggregateClassifierMetrics,
+  aggregateBooleanClassifierResults,
+  aggregateRankingClassifierResults,
+  aggregateClassifierResults,
+} from './classifier.js';

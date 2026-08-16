@@ -163,6 +163,44 @@ names the first invalid field and exits 2. On completion the best skill
 lands next to the seed as `<name>.trained.md` with a summary JSON next to
 the state file. Full contract: `docs/requirements/AIMP-002-cli.md`.
 
+### Typed classifier scoring
+
+Use the classifier contract when a task produces a boolean decision or a
+ranked list. The package validates the result without a runtime dependency.
+It then scores the result against a hidden expected label.
+
+```ts
+import { scoreClassifierResult, type ClassifierResultV1 } from 'autoimprove';
+
+const result: ClassifierResultV1 = {
+  schema_version: 1,
+  kind: 'boolean',
+  decision: true,
+  confidence: 0.9,
+  evidence_refs: ['source-7'],
+};
+
+const score = scoreClassifierResult(result, {
+  schema_version: 1,
+  kind: 'boolean',
+  label: true,
+});
+```
+
+For boolean results, confidence becomes a positive-class probability. The
+soft score is one minus Brier score. For ranking results, the default cutoff
+is 20. The soft score combines Recall@k, nDCG@k, and labeled-item calibration.
+The calibration term is zero when the expected data has no binary labels.
+
+The Draft 2020-12 schema is available at
+`autoimprove/schemas/classifier-result-v1.json`. The CLI can score JSON files:
+
+```
+autoimprove score-classifier --result result.json --expected expected.json --k 20
+```
+
+Full contract: `docs/requirements/AIMP-003-classifier-results.md`.
+
 ## API overview
 
 High level:
