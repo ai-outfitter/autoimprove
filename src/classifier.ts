@@ -418,7 +418,7 @@ function scoreRanking(
   const firstRequiredIndex = result.items.findIndex((item) => required.has(item.id));
   const reciprocalRank = firstRequiredIndex < 0 ? 0 : 1 / (firstRequiredIndex + 1);
   const ndcgAtK = calculateNdcg(top, expected, k);
-  const labeled = top.filter((item) => expected.binary_labels?.[item.id] !== undefined);
+  const labeled = result.items.filter((item) => expected.binary_labels?.[item.id] !== undefined);
   const brier =
     labeled.length === 0
       ? undefined

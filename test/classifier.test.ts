@@ -214,6 +214,35 @@ describe('classifier expected labels and scoring', () => {
     expect(score.metrics).toMatchObject({ kind: 'ranking', k: 20, calibration: 0 });
     expect(score.metrics).not.toHaveProperty('brier');
   });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.12).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('calibrates all returned items that have binary labels', () => {
+    const score = scoreClassifierResult(
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        items: [
+          { id: 'a', score: 1, confidence: 1, evidence_refs: [] },
+          { id: 'b', score: 0.5, confidence: 1, evidence_refs: [] },
+        ],
+      },
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a'],
+        binary_labels: { a: true, b: false },
+      },
+      { k: 1 },
+    );
+    expect(score.metrics).toMatchObject({
+      kind: 'ranking',
+      labeledItems: 2,
+      brier: 0.5,
+      calibration: 0.5,
+    });
+    expect(score.soft).toBeCloseTo(0.9);
+  });
 });
 
 describe('classifier batch metrics', () => {
