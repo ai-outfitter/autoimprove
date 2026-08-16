@@ -187,8 +187,11 @@ const score = scoreClassifierResult(result, {
 });
 ```
 
-For boolean results, confidence becomes a positive-class probability. The
-soft score is one minus Brier score. For ranking results, the default cutoff
+For boolean results, confidence is the probability of the decision the model
+made, so the positive-class probability is `confidence` when `decision` is
+true and `1 - confidence` when it is false. The Brier score squares the gap
+between that positive-class probability and the expected label (1 or 0), and
+the soft score is one minus Brier score. For ranking results, the default cutoff
 is 20. The soft score combines Recall@k, nDCG@k, and labeled-item calibration.
 The calibration term is zero when the expected data has no binary labels.
 

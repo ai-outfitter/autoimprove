@@ -82,6 +82,30 @@ describe('classifier result validation', () => {
     });
   });
 
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.7).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects unknown properties at the ranking root and inside a ranking item', () => {
+    const item = { id: 'a', score: 0.8, confidence: 0.7, evidence_refs: [] };
+    expect(
+      validateClassifierResultV1({
+        schema_version: 1,
+        kind: 'ranking',
+        items: [item],
+        notes: 'hidden',
+      }),
+    ).toEqual({ valid: false, issue: { path: '$.notes', message: 'is not allowed' } });
+    expect(
+      validateClassifierResultV1({
+        schema_version: 1,
+        kind: 'ranking',
+        items: [{ ...item, rationale: 'hidden' }],
+      }),
+    ).toEqual({
+      valid: false,
+      issue: { path: '$.items[0].rationale', message: 'is not allowed' },
+    });
+  });
+
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.1).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
   it('exports a strict Draft 2020-12 schema with a stable id', () => {
@@ -118,6 +142,27 @@ describe('classifier expected labels and scoring', () => {
         required_ids: ['a', 'a'],
       }),
     ).toThrow('$.required_ids[1]');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.7).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects unknown properties in both expected-label modes', () => {
+    expect(() =>
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'boolean',
+        label: true,
+        rationale: 'hidden',
+      }),
+    ).toThrow('$.rationale');
+    expect(() =>
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a'],
+        weights: { a: 1 },
+      }),
+    ).toThrow('$.weights');
   });
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.4).
@@ -197,6 +242,81 @@ describe('classifier expected labels and scoring', () => {
     expect(score.metrics.ndcgAtK).toBeCloseTo(expectedNdcg);
     expect(score.soft).toBeCloseTo(0.5 * 0.5 + 0.3 * expectedNdcg + 0.2 * 0.9);
     expect(score.failReason).toContain('b');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.9, AIMP-003.3.11).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('scores recall and nDCG as 1 when no identifier is required', () => {
+    const score = scoreClassifierResult(
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        items: [{ id: 'a', score: 0.4, confidence: 0.4, evidence_refs: [] }],
+      },
+      { schema_version: 1, kind: 'ranking', required_ids: [] },
+    );
+    expect(score.hard).toBe(1);
+    expect(score.metrics).toMatchObject({ kind: 'ranking', recallAtK: 1, ndcgAtK: 1 });
+    expect(score.soft).toBeCloseTo(0.8);
+    expect(score.failReason).toBeUndefined();
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.10).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('scores reciprocal rank as 0 when no required identifier is returned', () => {
+    const score = scoreClassifierResult(
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        items: [{ id: 'a', score: 0.4, confidence: 0.4, evidence_refs: [] }],
+      },
+      { schema_version: 1, kind: 'ranking', required_ids: ['missing'] },
+    );
+    expect(score.hard).toBe(0);
+    expect(score.metrics).toMatchObject({
+      kind: 'ranking',
+      recallAtK: 0,
+      reciprocalRank: 0,
+      ndcgAtK: 0,
+    });
+    expect(score.failReason).toContain('missing');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.12).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('treats prototype member names as ordinary item identifiers', () => {
+    const score = scoreClassifierResult(
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        items: [
+          { id: '__proto__', score: 1, confidence: 1, evidence_refs: [] },
+          { id: 'toString', score: 0.8, confidence: 0.5, evidence_refs: [] },
+          { id: 'constructor', score: 0.6, confidence: 0.5, evidence_refs: [] },
+          { id: 'valueOf', score: 0.4, confidence: 0.5, evidence_refs: [] },
+        ],
+      },
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['__proto__'],
+        relevance_grades: { ['__proto__']: 2 },
+        binary_labels: { ['__proto__']: true },
+      },
+    );
+    // Only `__proto__` carries a label or a grade; `toString`, `constructor`, and
+    // `valueOf` must not inherit one from Object.prototype.
+    expect(score.metrics).toMatchObject({
+      kind: 'ranking',
+      recallAtK: 1,
+      reciprocalRank: 1,
+      ndcgAtK: 1,
+      labeledItems: 1,
+      brier: 0,
+      calibration: 1,
+    });
+    expect(score.hard).toBe(1);
+    expect(score.soft).toBeCloseTo(1);
   });
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.12).
@@ -312,5 +432,30 @@ describe('classifier batch metrics', () => {
       ndcgAtK: 1,
       meanBrier: 0.5,
     });
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.4.4).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('reports zero means and omits mean Brier for an empty ranking batch', () => {
+    const empty = aggregateRankingClassifierMetrics([]);
+    expect(empty).toEqual({ count: 0, k: 20, recallAtK: 0, mrr: 0, ndcgAtK: 0 });
+    expect(empty).not.toHaveProperty('meanBrier');
+
+    // A non-empty batch with no binary labels omits mean Brier for the same reason.
+    const unlabeled = aggregateRankingClassifierMetrics(
+      [
+        {
+          result: {
+            schema_version: 1,
+            kind: 'ranking',
+            items: [{ id: 'a', score: 1, confidence: 0.5, evidence_refs: [] }],
+          },
+          expected: { schema_version: 1, kind: 'ranking', required_ids: ['a'] },
+        },
+      ],
+      { k: 1 },
+    );
+    expect(unlabeled).not.toHaveProperty('meanBrier');
+    expect(unlabeled).toMatchObject({ count: 1, k: 1, recallAtK: 1 });
   });
 });

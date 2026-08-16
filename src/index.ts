@@ -82,7 +82,6 @@ export type {
   ClassifierScoreV1,
   BooleanClassifierCaseV1,
   RankingClassifierCaseV1,
-  ClassifierCaseV1,
   BooleanClassifierBatchMetricsV1,
   RankingClassifierBatchMetricsV1,
   ClassifierValidationIssue,
@@ -98,5 +97,4 @@ export {
   scoreClassifierResult,
   aggregateBooleanClassifierMetrics,
   aggregateRankingClassifierMetrics,
-  aggregateClassifierMetrics,
 } from './classifier.js';

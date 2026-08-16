@@ -82,8 +82,6 @@ export interface RankingClassifierCaseV1 {
   expected: RankingClassifierExpectedV1;
 }
 
-export type ClassifierCaseV1 = BooleanClassifierCaseV1 | RankingClassifierCaseV1;
-
 export interface BooleanClassifierBatchMetricsV1 {
   count: number;
   accuracy: number;
@@ -318,23 +316,6 @@ export function aggregateRankingClassifierMetrics(
   };
 }
 
-export function aggregateClassifierMetrics(
-  cases: readonly ClassifierCaseV1[],
-  config: ClassifierEvalConfigV1 = {},
-): BooleanClassifierBatchMetricsV1 | RankingClassifierBatchMetricsV1 {
-  if (cases.length === 0) return aggregateBooleanClassifierMetrics([]);
-  const kind = cases[0]?.result.kind;
-  if (cases.some((item) => item.result.kind !== kind || item.expected.kind !== kind)) {
-    throw new ClassifierValidationError({
-      path: '$.kind',
-      message: 'all batch result and expected kinds must match',
-    });
-  }
-  return kind === 'boolean'
-    ? aggregateBooleanClassifierMetrics(cases as readonly BooleanClassifierCaseV1[])
-    : aggregateRankingClassifierMetrics(cases as readonly RankingClassifierCaseV1[], config);
-}
-
 function toValidationResult<T>(
   parse: (value: unknown) => T,
   value: unknown,
@@ -419,12 +400,14 @@ function scoreRanking(
   const firstRequiredIndex = result.items.findIndex((item) => required.has(item.id));
   const reciprocalRank = firstRequiredIndex < 0 ? 0 : 1 / (firstRequiredIndex + 1);
   const ndcgAtK = calculateNdcg(top, expected, required, k);
-  const labeled = result.items.filter((item) => expected.binary_labels?.[item.id] !== undefined);
+  const labeled = result.items.filter(
+    (item) => lookup(expected.binary_labels, item.id) !== undefined,
+  );
   const brier =
     labeled.length === 0
       ? undefined
       : labeled.reduce((sum, item) => {
-          const label = expected.binary_labels?.[item.id] === true ? 1 : 0;
+          const label = lookup(expected.binary_labels, item.id) === true ? 1 : 0;
           return sum + (item.confidence - label) ** 2;
         }, 0) / labeled.length;
   const calibration = brier === undefined ? 0 : 1 - brier;
@@ -454,7 +437,8 @@ function calculateNdcg(
   required: ReadonlySet<string>,
   k: number,
 ): number {
-  const grade = (id: string): number => expected.relevance_grades?.[id] ?? (required.has(id) ? 1 : 0);
+  const grade = (id: string): number =>
+    lookup(expected.relevance_grades, id) ?? (required.has(id) ? 1 : 0);
   const dcg = discountedGain(top.map((item) => grade(item.id)));
   const idealIds = new Set([...expected.required_ids, ...Object.keys(expected.relevance_grades ?? {})]);
   const idealGrades = [...idealIds].map(grade).sort((a, b) => b - a).slice(0, k);
@@ -516,11 +500,19 @@ function parseMap<T>(
 ): Record<string, T> | undefined {
   if (value === undefined) return undefined;
   const record = requireRecord(value, path);
-  const parsed: Record<string, T> = {};
+  // Null prototype: item ids such as `toString` or `__proto__` must behave as
+  // ordinary keys, never as inherited members or a prototype write.
+  const parsed = Object.create(null) as Record<string, T>;
   for (const [key, item] of Object.entries(record)) {
     parsed[key] = readValue(item, `${path}.${key}`);
   }
   return parsed;
+}
+
+/** Read an item id out of an expected-label map without inherited members. */
+function lookup<T>(map: Record<string, T> | undefined, id: string): T | undefined {
+  if (map === undefined || !Object.hasOwn(map, id)) return undefined;
+  return map[id];
 }
 
 function requireGrade(value: unknown, path: string): number {

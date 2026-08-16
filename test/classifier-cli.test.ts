@@ -4,10 +4,39 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/main.js';
 import { captureIo } from './cli-helpers.js';
+
+// The score-classifier command must stay deterministic and offline: these
+// mocks fail the run if it ever reaches the task runner or the optimizer model.
+const spies = vi.hoisted(() => ({
+  createCommandRunner: vi.fn(() => {
+    throw new Error('score-classifier invoked the task runner');
+  }),
+  createModelClient: vi.fn(() => {
+    throw new Error('score-classifier invoked the model client');
+  }),
+  train: vi.fn(() => {
+    throw new Error('score-classifier invoked train()');
+  }),
+}));
+vi.mock('../src/cli/runner.js', () => ({ createCommandRunner: spies.createCommandRunner }));
+vi.mock('../src/cli/model.js', () => ({ createModelClient: spies.createModelClient }));
+vi.mock('../src/train.js', () => ({ train: spies.train }));
+
+beforeEach(() => {
+  spies.createCommandRunner.mockClear();
+  spies.createModelClient.mockClear();
+  spies.train.mockClear();
+});
+
+function expectNoRunnerOrModel(): void {
+  expect(spies.createCommandRunner).not.toHaveBeenCalled();
+  expect(spies.createModelClient).not.toHaveBeenCalled();
+  expect(spies.train).not.toHaveBeenCalled();
+}
 
 async function writeJsonFixture(result: unknown, expected: unknown) {
   const dir = await mkdtemp(join(tmpdir(), 'autoimprove-classifier-'));
@@ -131,5 +160,132 @@ describe('score-classifier CLI', () => {
       ),
     ).toBe(2);
     expect(invalidK.errs.join('\n')).toContain('--k');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.5.4).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('prints hard, soft, trajectory, and metrics in one final JSON object', async () => {
+    const fixture = await writeJsonFixture(
+      {
+        schema_version: 1,
+        kind: 'boolean',
+        decision: true,
+        confidence: 0.8,
+        evidence_refs: ['source-a'],
+      },
+      { schema_version: 1, kind: 'boolean', label: true },
+    );
+    const io = captureIo();
+    expect(
+      await runCli(
+        ['score-classifier', '--result', fixture.resultPath, '--expected', fixture.expectedPath],
+        io,
+      ),
+    ).toBe(0);
+    expect(io.outs).toHaveLength(1);
+    const score = JSON.parse(io.outs[0] ?? '{}') as Record<string, unknown>;
+    expect(score['hard']).toBe(1);
+    expect(score['soft']).toBeCloseTo(0.96);
+    expect(typeof score['trajectory']).toBe('string');
+    expect(score['metrics']).toMatchObject({
+      kind: 'boolean',
+      accuracy: 1,
+      positiveProbability: 0.8,
+    });
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.5.6).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('exits 2 with usage when a required argument is missing or a flag is unknown', async () => {
+    const fixture = await writeJsonFixture(
+      { schema_version: 1, kind: 'boolean', decision: true, confidence: 1, evidence_refs: [] },
+      { schema_version: 1, kind: 'boolean', label: true },
+    );
+    const cases: readonly string[][] = [
+      ['score-classifier'],
+      ['score-classifier', '--result', fixture.resultPath],
+      ['score-classifier', '--expected', fixture.expectedPath],
+      [
+        'score-classifier',
+        '--result',
+        fixture.resultPath,
+        '--expected',
+        fixture.expectedPath,
+        '--verbose',
+      ],
+    ];
+    for (const argv of cases) {
+      const io = captureIo();
+      expect(await runCli(argv, io)).toBe(2);
+      expect(io.errs.join('\n')).toContain('Usage: autoimprove train');
+      expect(io.outs).toEqual([]);
+    }
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.5.3, AIMP-003.5.6).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('exits 2 for an unreadable file, malformed JSON, and mismatched modes', async () => {
+    const fixture = await writeJsonFixture(
+      { schema_version: 1, kind: 'boolean', decision: true, confidence: 1, evidence_refs: [] },
+      { schema_version: 1, kind: 'boolean', label: true },
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'autoimprove-classifier-'));
+    const malformedPath = join(dir, 'malformed.json');
+    await writeFile(malformedPath, '{"schema_version": 1,', 'utf8');
+    const missingPath = join(dir, 'absent.json');
+    const rankingExpectedPath = join(dir, 'ranking-expected.json');
+    await writeFile(
+      rankingExpectedPath,
+      JSON.stringify({ schema_version: 1, kind: 'ranking', required_ids: ['a'] }),
+      'utf8',
+    );
+
+    const unreadable = captureIo();
+    expect(
+      await runCli(
+        ['score-classifier', '--result', missingPath, '--expected', fixture.expectedPath],
+        unreadable,
+      ),
+    ).toBe(2);
+    expect(unreadable.errs.join('\n')).toContain('cannot read JSON file');
+
+    const malformed = captureIo();
+    expect(
+      await runCli(
+        ['score-classifier', '--result', malformedPath, '--expected', fixture.expectedPath],
+        malformed,
+      ),
+    ).toBe(2);
+    expect(malformed.errs.join('\n')).toContain('invalid JSON');
+
+    const mismatch = captureIo();
+    expect(
+      await runCli(
+        ['score-classifier', '--result', fixture.resultPath, '--expected', rankingExpectedPath],
+        mismatch,
+      ),
+    ).toBe(2);
+    expect(mismatch.errs.join('\n')).toContain('$.kind');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.5.7).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('invokes neither a model nor a task runner, on success or on failure', async () => {
+    const fixture = await writeJsonFixture(
+      { schema_version: 1, kind: 'boolean', decision: true, confidence: 1, evidence_refs: [] },
+      { schema_version: 1, kind: 'boolean', label: false },
+    );
+    const ok = captureIo();
+    expect(
+      await runCli(
+        ['score-classifier', '--result', fixture.resultPath, '--expected', fixture.expectedPath],
+        ok,
+      ),
+    ).toBe(0);
+    expectNoRunnerOrModel();
+
+    const bad = captureIo();
+    expect(await runCli(['score-classifier'], bad)).toBe(2);
+    expectNoRunnerOrModel();
   });
 });

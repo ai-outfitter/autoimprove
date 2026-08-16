@@ -1,11 +1,18 @@
 // PINNED REQUIREMENT TESTS. Tests below marked with a HARD REQUIREMENT
 // comment validate docs/requirements/AIMP-001-core-loop.md. To change one,
 // amend AIMP-001 FIRST, then update the test in the same change.
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { OPTIMIZER_SYSTEM, reflectPrompt, mergePrompt, selectPrompt } from '../src/index.js';
+import {
+  CLASSIFIER_RESULT_V1_SCHEMA,
+  OPTIMIZER_SYSTEM,
+  reflectPrompt,
+  mergePrompt,
+  selectPrompt,
+} from '../src/index.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Record<
@@ -40,6 +47,24 @@ describe('package self-containment', () => {
       build: expect.stringContaining('write-classifier-schema.mjs'),
     });
   });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.2, AIMP-003.2.3).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('generates the exported schema file and keeps it identical to the exported constant', () => {
+    const subpath = (packageJson['exports'] as Record<string, string>)[
+      './schemas/classifier-result-v1.json'
+    ];
+    expect(subpath).toBeDefined();
+    // CI runs `npm test` before `npm run build`, so build the artifact the
+    // subpath resolves to when it is not already on disk.
+    if (!existsSync(join(root, subpath!))) {
+      execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
+    }
+    expect(existsSync(join(root, subpath!))).toBe(true);
+    expect(JSON.parse(readFileSync(join(root, subpath!), 'utf8'))).toEqual(
+      CLASSIFIER_RESULT_V1_SCHEMA,
+    );
+  }, 120_000);
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-001.2.1).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
