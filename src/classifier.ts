@@ -1,5 +1,7 @@
 /** Versioned classifier results and deterministic known-answer scoring. */
 
+import type { RolloutResult } from './types.js';
+
 export interface BooleanClassifierResultV1 {
   schema_version: 1;
   kind: 'boolean';
@@ -65,11 +67,8 @@ export interface RankingClassifierMetricsV1 {
 export type ClassifierMetricsV1 = BooleanClassifierMetricsV1 | RankingClassifierMetricsV1;
 
 /** A task-runner result without the task id, plus deterministic metrics. */
-export interface ClassifierScoreV1 {
-  hard: 0 | 1;
-  soft: number;
-  trajectory: string;
-  failReason?: string;
+export interface ClassifierScoreV1
+  extends Omit<RolloutResult, 'id' | 'taskDescription' | 'error'> {
   metrics: ClassifierMetricsV1;
 }
 
@@ -113,14 +112,30 @@ export type ClassifierValidationResult<T> =
   | { valid: false; issue: ClassifierValidationIssue };
 
 export class ClassifierValidationError extends Error {
-  readonly path: string;
+  readonly issue: ClassifierValidationIssue;
 
   constructor(issue: ClassifierValidationIssue) {
     super(`${issue.path}: ${issue.message}`);
     this.name = 'ClassifierValidationError';
-    this.path = issue.path;
+    this.issue = issue;
+  }
+
+  get path(): string {
+    return this.issue.path;
   }
 }
+
+const BOOLEAN_RESULT_KEYS = new Set(['schema_version', 'kind', 'decision', 'confidence', 'evidence_refs']);
+const RANKING_RESULT_KEYS = new Set(['schema_version', 'kind', 'items']);
+const RANKING_ITEM_KEYS = new Set(['id', 'score', 'confidence', 'evidence_refs']);
+const BOOLEAN_EXPECTED_KEYS = new Set(['schema_version', 'kind', 'label']);
+const RANKING_EXPECTED_KEYS = new Set([
+  'schema_version',
+  'kind',
+  'required_ids',
+  'relevance_grades',
+  'binary_labels',
+]);
 
 /** Draft 2020-12 schema. Sorting and item-id uniqueness use runtime validation. */
 export const CLASSIFIER_RESULT_V1_SCHEMA = {
@@ -174,24 +189,14 @@ export const CLASSIFIER_RESULT_V1_SCHEMA = {
   ],
 } as const;
 
-export const classifierResultV1Schema = CLASSIFIER_RESULT_V1_SCHEMA;
-
 export function validateClassifierResultV1(
   value: unknown,
 ): ClassifierValidationResult<ClassifierResultV1> {
-  try {
-    return { valid: true, value: parseClassifierResultV1(value) };
-  } catch (error) {
-    if (error instanceof ClassifierValidationError) {
-      return { valid: false, issue: { path: error.path, message: messageWithoutPath(error) } };
-    }
-    throw error;
-  }
+  return toValidationResult(parseClassifierResultV1, value);
 }
 
 export function parseClassifierResultV1(value: unknown): ClassifierResultV1 {
   const record = requireRecord(value, '$');
-  requireOnlyKeys(record, '$', ['schema_version', 'kind', 'decision', 'confidence', 'evidence_refs', 'items']);
   requireLiteralOne(record['schema_version'], '$.schema_version');
   const kind = record['kind'];
   if (kind === 'boolean') return parseBooleanResult(record);
@@ -202,14 +207,7 @@ export function parseClassifierResultV1(value: unknown): ClassifierResultV1 {
 export function validateClassifierExpectedV1(
   value: unknown,
 ): ClassifierValidationResult<ClassifierExpectedV1> {
-  try {
-    return { valid: true, value: parseClassifierExpectedV1(value) };
-  } catch (error) {
-    if (error instanceof ClassifierValidationError) {
-      return { valid: false, issue: { path: error.path, message: messageWithoutPath(error) } };
-    }
-    throw error;
-  }
+  return toValidationResult(parseClassifierExpectedV1, value);
 }
 
 export function parseClassifierExpectedV1(value: unknown): ClassifierExpectedV1 {
@@ -217,21 +215,15 @@ export function parseClassifierExpectedV1(value: unknown): ClassifierExpectedV1 
   requireLiteralOne(record['schema_version'], '$.schema_version');
   const kind = record['kind'];
   if (kind === 'boolean') {
-    requireOnlyKeys(record, '$', ['schema_version', 'kind', 'label']);
+    requireOnlyKeys(record, '$', BOOLEAN_EXPECTED_KEYS);
     if (typeof record['label'] !== 'boolean') fail('$.label', 'must be a boolean');
     return { schema_version: 1, kind, label: record['label'] };
   }
   if (kind === 'ranking') {
-    requireOnlyKeys(record, '$', [
-      'schema_version',
-      'kind',
-      'required_ids',
-      'relevance_grades',
-      'binary_labels',
-    ]);
+    requireOnlyKeys(record, '$', RANKING_EXPECTED_KEYS);
     const requiredIds = requireUniqueStrings(record['required_ids'], '$.required_ids');
-    const relevanceGrades = parseNumberMap(record['relevance_grades'], '$.relevance_grades');
-    const binaryLabels = parseBooleanMap(record['binary_labels'], '$.binary_labels');
+    const relevanceGrades = parseMap(record['relevance_grades'], '$.relevance_grades', requireGrade);
+    const binaryLabels = parseMap(record['binary_labels'], '$.binary_labels', requireBoolean);
     return {
       schema_version: 1,
       kind,
@@ -343,13 +335,22 @@ export function aggregateClassifierMetrics(
     : aggregateRankingClassifierMetrics(cases as readonly RankingClassifierCaseV1[], config);
 }
 
-/** Aliases that make the batch operation easy to find from the result scorer. */
-export const aggregateBooleanClassifierResults = aggregateBooleanClassifierMetrics;
-export const aggregateRankingClassifierResults = aggregateRankingClassifierMetrics;
-export const aggregateClassifierResults = aggregateClassifierMetrics;
+function toValidationResult<T>(
+  parse: (value: unknown) => T,
+  value: unknown,
+): ClassifierValidationResult<T> {
+  try {
+    return { valid: true, value: parse(value) };
+  } catch (error) {
+    if (error instanceof ClassifierValidationError) {
+      return { valid: false, issue: error.issue };
+    }
+    throw error;
+  }
+}
 
 function parseBooleanResult(record: Record<string, unknown>): BooleanClassifierResultV1 {
-  requireOnlyKeys(record, '$', ['schema_version', 'kind', 'decision', 'confidence', 'evidence_refs']);
+  requireOnlyKeys(record, '$', BOOLEAN_RESULT_KEYS);
   if (typeof record['decision'] !== 'boolean') fail('$.decision', 'must be a boolean');
   const confidence = requireProbability(record['confidence'], '$.confidence');
   const evidenceRefs = requireUniqueStrings(record['evidence_refs'], '$.evidence_refs');
@@ -363,14 +364,14 @@ function parseBooleanResult(record: Record<string, unknown>): BooleanClassifierR
 }
 
 function parseRankingResult(record: Record<string, unknown>): RankingClassifierResultV1 {
-  requireOnlyKeys(record, '$', ['schema_version', 'kind', 'items']);
+  requireOnlyKeys(record, '$', RANKING_RESULT_KEYS);
   if (!Array.isArray(record['items'])) fail('$.items', 'must be an array');
   const ids = new Set<string>();
   let previousScore = Number.POSITIVE_INFINITY;
   const items = record['items'].map((value, index): RankingClassifierItemV1 => {
     const path = `$.items[${index}]`;
     const item = requireRecord(value, path);
-    requireOnlyKeys(item, path, ['id', 'score', 'confidence', 'evidence_refs']);
+    requireOnlyKeys(item, path, RANKING_ITEM_KEYS);
     if (typeof item['id'] !== 'string') fail(`${path}.id`, 'must be a string');
     if (ids.has(item['id'])) fail(`${path}.id`, `must be unique; duplicate ${JSON.stringify(item['id'])}`);
     ids.add(item['id']);
@@ -417,7 +418,7 @@ function scoreRanking(
   const recallAtK = required.size === 0 ? 1 : found.length / required.size;
   const firstRequiredIndex = result.items.findIndex((item) => required.has(item.id));
   const reciprocalRank = firstRequiredIndex < 0 ? 0 : 1 / (firstRequiredIndex + 1);
-  const ndcgAtK = calculateNdcg(top, expected, k);
+  const ndcgAtK = calculateNdcg(top, expected, required, k);
   const labeled = result.items.filter((item) => expected.binary_labels?.[item.id] !== undefined);
   const brier =
     labeled.length === 0
@@ -450,9 +451,9 @@ function scoreRanking(
 function calculateNdcg(
   top: readonly RankingClassifierItemV1[],
   expected: RankingClassifierExpectedV1,
+  required: ReadonlySet<string>,
   k: number,
 ): number {
-  const required = new Set(expected.required_ids);
   const grade = (id: string): number => expected.relevance_grades?.[id] ?? (required.has(id) ? 1 : 0);
   const dcg = discountedGain(top.map((item) => grade(item.id)));
   const idealIds = new Set([...expected.required_ids, ...Object.keys(expected.relevance_grades ?? {})]);
@@ -480,10 +481,9 @@ function requireRecord(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function requireOnlyKeys(record: Record<string, unknown>, path: string, allowed: readonly string[]): void {
-  const allowedSet = new Set(allowed);
+function requireOnlyKeys(record: Record<string, unknown>, path: string, allowed: ReadonlySet<string>): void {
   for (const key of Object.keys(record)) {
-    if (!allowedSet.has(key)) fail(`${path}.${key}`, 'is not allowed');
+    if (!allowed.has(key)) fail(`${path}.${key}`, 'is not allowed');
   }
 }
 
@@ -509,28 +509,30 @@ function requireUniqueStrings(value: unknown, path: string): string[] {
   });
 }
 
-function parseNumberMap(value: unknown, path: string): Record<string, number> | undefined {
+function parseMap<T>(
+  value: unknown,
+  path: string,
+  readValue: (item: unknown, itemPath: string) => T,
+): Record<string, T> | undefined {
   if (value === undefined) return undefined;
   const record = requireRecord(value, path);
-  const parsed: Record<string, number> = {};
+  const parsed: Record<string, T> = {};
   for (const [key, item] of Object.entries(record)) {
-    if (typeof item !== 'number' || !Number.isFinite(item) || item < 0) {
-      fail(`${path}.${key}`, 'must be a finite non-negative number');
-    }
-    parsed[key] = item;
+    parsed[key] = readValue(item, `${path}.${key}`);
   }
   return parsed;
 }
 
-function parseBooleanMap(value: unknown, path: string): Record<string, boolean> | undefined {
-  if (value === undefined) return undefined;
-  const record = requireRecord(value, path);
-  const parsed: Record<string, boolean> = {};
-  for (const [key, item] of Object.entries(record)) {
-    if (typeof item !== 'boolean') fail(`${path}.${key}`, 'must be a boolean');
-    parsed[key] = item;
+function requireGrade(value: unknown, path: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    fail(path, 'must be a finite non-negative number');
   }
-  return parsed;
+  return value;
+}
+
+function requireBoolean(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') fail(path, 'must be a boolean');
+  return value;
 }
 
 function divideOrZero(numerator: number, denominator: number): number {
@@ -539,8 +541,4 @@ function divideOrZero(numerator: number, denominator: number): number {
 
 function fail(path: string, message: string): never {
   throw new ClassifierValidationError({ path, message });
-}
-
-function messageWithoutPath(error: ClassifierValidationError): string {
-  return error.message.slice(error.path.length + 2);
 }

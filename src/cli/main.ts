@@ -125,11 +125,6 @@ async function runScoreClassifier(argv: readonly string[], io: CliIo): Promise<n
     io.out(USAGE);
     return 0;
   }
-  if (args.positionals.length !== 0) {
-    io.err('autoimprove: score-classifier does not accept positional arguments');
-    io.err(USAGE);
-    return 2;
-  }
   const resultPath = args.values.result;
   const expectedPath = args.values.expected;
   if (resultPath === undefined || expectedPath === undefined) {
@@ -176,7 +171,7 @@ function parseCliArgs(argv: readonly string[]) {
 function parseClassifierCliArgs(argv: readonly string[]) {
   return parseArgs({
     args: [...argv],
-    allowPositionals: true,
+    allowPositionals: false,
     options: {
       result: { type: 'string' },
       expected: { type: 'string' },

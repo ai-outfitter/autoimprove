@@ -90,7 +90,6 @@ export type {
 } from './classifier.js';
 export {
   CLASSIFIER_RESULT_V1_SCHEMA,
-  classifierResultV1Schema,
   ClassifierValidationError,
   validateClassifierResultV1,
   parseClassifierResultV1,
@@ -100,7 +99,4 @@ export {
   aggregateBooleanClassifierMetrics,
   aggregateRankingClassifierMetrics,
   aggregateClassifierMetrics,
-  aggregateBooleanClassifierResults,
-  aggregateRankingClassifierResults,
-  aggregateClassifierResults,
 } from './classifier.js';
