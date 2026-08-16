@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      # Build first: the package tests compare the generated classifier schema
-      # artifact against the exported constant instead of building it themselves.
-      - run: npm run build
+      # `npm test` runs the `pretest` build, so the package tests always compare
+      # a fresh classifier schema artifact against the exported constant. Do not
+      # add a separate build step: it would build the same artifact twice.
       - run: npm test

@@ -89,6 +89,7 @@ export type {
 } from './classifier.js';
 export {
   CLASSIFIER_RESULT_V1_SCHEMA,
+  MAX_RELEVANCE_GRADE,
   ClassifierValidationError,
   validateClassifierResultV1,
   parseClassifierResultV1,

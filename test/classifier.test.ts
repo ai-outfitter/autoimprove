@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CLASSIFIER_RESULT_V1_SCHEMA,
+  MAX_RELEVANCE_GRADE,
   aggregateBooleanClassifierMetrics,
   aggregateRankingClassifierMetrics,
   parseClassifierExpectedV1,
@@ -14,6 +15,7 @@ import {
   type BooleanClassifierCaseV1,
   type BooleanClassifierResultV1,
   type RankingClassifierCaseV1,
+  type RankingClassifierExpectedV1,
   type RankingClassifierResultV1,
 } from '../src/index.js';
 
@@ -151,6 +153,34 @@ describe('classifier result validation', () => {
       true,
     );
   });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.4).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('binds runtime validation to the published schema key sets', () => {
+    // Runtime validation derives its allowlists from the schema, so the pin
+    // that matters is the strictness invariant deriving alone cannot give:
+    // every schema property is required, and no property is optional in one
+    // place and mandatory in the other.
+    const [booleanMode, rankingMode] = CLASSIFIER_RESULT_V1_SCHEMA.oneOf;
+    const itemMode = rankingMode.properties.items.items;
+    for (const mode of [booleanMode, rankingMode, itemMode]) {
+      expect([...mode.required].sort()).toEqual(Object.keys(mode.properties).sort());
+    }
+
+    // Every schema property is accepted by the runtime parser, and a key the
+    // schema does not publish is refused.
+    const ranking = {
+      schema_version: 1,
+      kind: 'ranking',
+      items: [{ id: 'a', score: 0.5, confidence: 0.5, evidence_refs: [] }],
+    };
+    expect(parseClassifierResultV1(booleanResult)).toEqual(booleanResult);
+    expect(parseClassifierResultV1(ranking)).toEqual(ranking);
+    expect(Object.keys(booleanResult).sort()).toEqual(Object.keys(booleanMode.properties).sort());
+    expect(Object.keys(ranking).sort()).toEqual(Object.keys(rankingMode.properties).sort());
+    expect(Object.keys(ranking.items[0]!).sort()).toEqual(Object.keys(itemMode.properties).sort());
+    expect(validateClassifierResultV1({ ...ranking, extra: 1 }).valid).toBe(false);
+  });
 });
 
 describe('classifier expected labels and scoring', () => {
@@ -173,6 +203,85 @@ describe('classifier expected labels and scoring', () => {
         required_ids: ['a', 'a'],
       }),
     ).toThrow('$.required_ids[1]');
+
+    // Relevance grades are capped so that the exponential gain stays finite.
+    expect(
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a'],
+        relevance_grades: { a: MAX_RELEVANCE_GRADE },
+      }),
+    ).toMatchObject({ relevance_grades: { a: MAX_RELEVANCE_GRADE } });
+    expect(() =>
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a'],
+        relevance_grades: { a: MAX_RELEVANCE_GRADE + 1 },
+      }),
+    ).toThrow('$.relevance_grades.a');
+    expect(() =>
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a'],
+        relevance_grades: { a: -1 },
+      }),
+    ).toThrow('$.relevance_grades.a');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.3, AIMP-003.3.11).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('keeps every score finite at the maximum relevance grade', () => {
+    // 2 ** 1024 is Infinity, so the cap is what keeps a single gain finite;
+    // scaling every gain by the largest grade in play keeps the sum finite too,
+    // however many items a result returns. Without both, nDCG degrades to
+    // Infinity / Infinity, which is NaN.
+    const score = scoreClassifierResult(
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        items: [
+          { id: 'b', score: 0.9, confidence: 0.5, evidence_refs: [] },
+          { id: 'a', score: 0.8, confidence: 0.5, evidence_refs: [] },
+        ],
+      },
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a', 'b'],
+        relevance_grades: { a: MAX_RELEVANCE_GRADE, b: MAX_RELEVANCE_GRADE - 1 },
+      },
+    );
+    if (score.metrics.kind !== 'ranking') throw new Error('expected ranking metrics');
+    expect(Number.isFinite(score.metrics.ndcgAtK)).toBe(true);
+    expect(Number.isFinite(score.soft)).toBe(true);
+    // Ideal order is a then b; the result returns b first, so nDCG is below 1.
+    const idealDcg = 1 + 0.5 / Math.log2(3);
+    expect(score.metrics.ndcgAtK).toBeCloseTo((0.5 + 1 / Math.log2(3)) / idealDcg);
+    expect(score.metrics.recallAtK).toBe(1);
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.8).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects a ranking cutoff that is zero, negative, or not an integer', () => {
+    const result: RankingClassifierResultV1 = {
+      schema_version: 1,
+      kind: 'ranking',
+      items: [{ id: 'a', score: 1, confidence: 0.5, evidence_refs: [] }],
+    };
+    const expected: RankingClassifierExpectedV1 = {
+      schema_version: 1,
+      kind: 'ranking',
+      required_ids: ['a'],
+    };
+    for (const k of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => scoreClassifierResult(result, expected, { k })).toThrow('$.k');
+      expect(() => aggregateRankingClassifierMetrics([{ result, expected }], { k })).toThrow('$.k');
+    }
+    // The cutoff is optional; omitting it uses the default of 20.
+    expect(scoreClassifierResult(result, expected).metrics).toMatchObject({ k: 20 });
   });
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.7).

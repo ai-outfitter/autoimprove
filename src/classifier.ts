@@ -123,9 +123,6 @@ export class ClassifierValidationError extends Error {
   }
 }
 
-const BOOLEAN_RESULT_KEYS = new Set(['schema_version', 'kind', 'decision', 'confidence', 'evidence_refs']);
-const RANKING_RESULT_KEYS = new Set(['schema_version', 'kind', 'items']);
-const RANKING_ITEM_KEYS = new Set(['id', 'score', 'confidence', 'evidence_refs']);
 const BOOLEAN_EXPECTED_KEYS = new Set(['schema_version', 'kind', 'label']);
 const RANKING_EXPECTED_KEYS = new Set([
   'schema_version',
@@ -186,6 +183,25 @@ export const CLASSIFIER_RESULT_V1_SCHEMA = {
     },
   ],
 } as const;
+
+/**
+ * The largest relevance grade. The exponential gain `2 ** grade` must stay
+ * finite, and nDCG scales gains by the largest grade in play, so every score
+ * derived from a grade at or below this cap is finite (AIMP-003.3.3).
+ */
+export const MAX_RELEVANCE_GRADE = 1000;
+
+// Derived from the schema, never restated: the runtime allowlists and the
+// published contract cannot drift apart (AIMP-003.2.4).
+const BOOLEAN_RESULT_KEYS = new Set<string>(
+  Object.keys(CLASSIFIER_RESULT_V1_SCHEMA.oneOf[0].properties),
+);
+const RANKING_RESULT_KEYS = new Set<string>(
+  Object.keys(CLASSIFIER_RESULT_V1_SCHEMA.oneOf[1].properties),
+);
+const RANKING_ITEM_KEYS = new Set<string>(
+  Object.keys(CLASSIFIER_RESULT_V1_SCHEMA.oneOf[1].properties.items.items.properties),
+);
 
 export function validateClassifierResultV1(
   value: unknown,
@@ -439,15 +455,27 @@ function calculateNdcg(
 ): number {
   const grade = (id: string): number =>
     lookup(expected.relevance_grades, id) ?? (required.has(id) ? 1 : 0);
-  const dcg = discountedGain(top.map((item) => grade(item.id)));
+  const topGrades = top.map((item) => grade(item.id));
   const idealIds = new Set([...expected.required_ids, ...Object.keys(expected.relevance_grades ?? {})]);
   const idealGrades = [...idealIds].map(grade).sort((a, b) => b - a).slice(0, k);
-  const ideal = discountedGain(idealGrades);
+  // One shared scale for both gains: dividing the two by different scales would
+  // change the ratio. The largest grade in play scales every gain to at most 1,
+  // so no exponential term can overflow to Infinity (AIMP-003.3.3).
+  // Reduce rather than spread into Math.max: the grade lists are as long as the
+  // returned items, and a spread of that size can exhaust the argument stack.
+  const maxGrade = [...topGrades, ...idealGrades].reduce((max, g) => (g > max ? g : max), 0);
+  const dcg = discountedGain(topGrades, maxGrade);
+  const ideal = discountedGain(idealGrades, maxGrade);
   return ideal === 0 ? 1 : dcg / ideal;
 }
 
-function discountedGain(grades: readonly number[]): number {
-  return grades.reduce((sum, grade, index) => sum + (2 ** grade - 1) / Math.log2(index + 2), 0);
+/** Scaled DCG: every gain is `(2^grade - 1) / 2^maxGrade`, so it stays finite. */
+function discountedGain(grades: readonly number[], maxGrade: number): number {
+  const unit = 2 ** -maxGrade;
+  return grades.reduce(
+    (sum, grade, index) => sum + (2 ** (grade - maxGrade) - unit) / Math.log2(index + 2),
+    0,
+  );
 }
 
 function requireK(k: number | undefined): number {
@@ -516,8 +544,13 @@ function lookup<T>(map: Record<string, T> | undefined, id: string): T | undefine
 }
 
 function requireGrade(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    fail(path, 'must be a finite non-negative number');
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > MAX_RELEVANCE_GRADE
+  ) {
+    fail(path, `must be a finite number from 0 through ${MAX_RELEVANCE_GRADE}`);
   }
   return value;
 }

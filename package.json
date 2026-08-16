@@ -26,6 +26,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/write-classifier-schema.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pretest": "npm run build",
     "test": "vitest run"
   },
   "keywords": [

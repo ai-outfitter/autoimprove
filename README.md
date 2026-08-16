@@ -195,7 +195,8 @@ the soft score is one minus Brier score. For ranking results, the default cutoff
 is 20. The soft score is a fixed weighted sum:
 `0.50 * Recall@k + 0.30 * nDCG@k + 0.20 * calibration`, where the calibration
 term is `1 - mean per-item Brier` over the returned items that carry a binary
-label, and is zero when the expected data has no binary labels.
+label, and is zero when none of the returned items carries one. Relevance
+grades run from 0 through 1000; the cap keeps the exponential gain finite.
 
 The Draft 2020-12 schema is available at
 `autoimprove/schemas/classifier-result-v1.json`. The CLI can score JSON files:

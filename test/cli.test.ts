@@ -16,12 +16,28 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 describe('cli command surface', () => {
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-002.1.1).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
-  it('rejects any command other than train with usage and exit 2', async () => {
-    for (const argv of [['init'], ['serve', '--config', 'x.json'], []]) {
+  it('exposes exactly train and score-classifier, rejecting anything else with usage and exit 2', async () => {
+    for (const argv of [['init'], ['serve', '--config', 'x.json'], ['score'], []]) {
       const io = captureIo();
       expect(await runCli(argv, io)).toBe(2);
       expect(io.errs.join('\n')).toContain('Usage: autoimprove train');
     }
+
+    // Both commands are recognized: each fails on its own missing flags, never
+    // as an unknown command word.
+    const usage = captureIo();
+    expect(await runCli(['--help'], usage)).toBe(0);
+    expect(usage.outs.join('\n')).toContain('autoimprove train --config');
+    expect(usage.outs.join('\n')).toContain('autoimprove score-classifier --result');
+
+    const train = captureIo();
+    expect(await runCli(['train'], train)).toBe(2);
+    expect(train.errs.join('\n')).toContain('--config');
+    expect(train.errs.join('\n')).not.toContain('expected exactly one command');
+
+    const scoreClassifier = captureIo();
+    expect(await runCli(['score-classifier'], scoreClassifier)).toBe(2);
+    expect(scoreClassifier.errs.join('\n')).toContain('requires --result and --expected');
   });
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-002.1.2).

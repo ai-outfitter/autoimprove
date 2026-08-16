@@ -63,12 +63,13 @@ describe('package self-containment', () => {
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.2, AIMP-003.2.3).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
   it('keeps the generated schema file identical to the exported constant', () => {
-    // Read-only: CI runs `npm run build` before `npm test`, so the artifact is
-    // present. This test never builds; it only compares.
+    // Read-only: the `pretest` hook builds the artifact on every `npm test`, so
+    // it is present even on a clean checkout. This test never builds; it only
+    // compares.
     const artifactPath = join(root, schemaExportTarget);
     expect(
       existsSync(artifactPath),
-      `${schemaExportTarget} is missing; run \`npm run build\` before \`npm test\``,
+      `${schemaExportTarget} is missing; \`npm test\` builds it through the \`pretest\` hook`,
     ).toBe(true);
     expect(JSON.parse(readFileSync(artifactPath, 'utf8'))).toEqual(CLASSIFIER_RESULT_V1_SCHEMA);
   });
