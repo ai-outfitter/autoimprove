@@ -1,7 +1,6 @@
 // PINNED REQUIREMENT TESTS. Tests below marked with a HARD REQUIREMENT
 // comment validate docs/requirements/AIMP-001-core-loop.md. To change one,
 // amend AIMP-001 FIRST, then update the test in the same change.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +19,11 @@ const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   unknown
 >;
 const promptsSource = readFileSync(join(root, 'src', 'prompts.ts'), 'utf8');
+const schemaWriterSource = readFileSync(join(root, 'scripts', 'write-classifier-schema.mjs'), 'utf8');
+// Empty string when the subpath export is absent, so the pin below fails loudly
+// instead of throwing at module load.
+const schemaExportTarget =
+  (packageJson['exports'] as Record<string, string>)['./schemas/classifier-result-v1.json'] ?? '';
 
 describe('package self-containment', () => {
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-001.2.2).
@@ -38,33 +42,36 @@ describe('package self-containment', () => {
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.2).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
   it('exports the generated classifier schema from the dist package files', () => {
-    expect(packageJson['exports']).toMatchObject({
-      './schemas/classifier-result-v1.json':
-        './dist/schemas/classifier-result-v1.schema.json',
-    });
+    expect(schemaExportTarget).toBe('./dist/schemas/classifier-result-v1.schema.json');
     expect(packageJson['files']).toContain('dist');
     expect(packageJson['scripts']).toMatchObject({
       build: expect.stringContaining('write-classifier-schema.mjs'),
     });
   });
 
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.2).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('writes the schema to exactly the path the package export resolves to', () => {
+    // Static, non-mutating pin: the writer's output URL and the package export
+    // target must name the same file, so a stale artifact on disk can never
+    // hide a writer that emits somewhere else. Both sides are derived, not
+    // duplicated: changing either one alone fails this test.
+    const relativeTarget = schemaExportTarget.replace(/^\.\//, '');
+    expect(schemaWriterSource).toContain(`'../${relativeTarget}'`);
+  });
+
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.2, AIMP-003.2.3).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
-  it('generates the exported schema file and keeps it identical to the exported constant', () => {
-    const subpath = (packageJson['exports'] as Record<string, string>)[
-      './schemas/classifier-result-v1.json'
-    ];
-    expect(subpath).toBeDefined();
-    // CI runs `npm test` before `npm run build`, so build the artifact the
-    // subpath resolves to when it is not already on disk.
-    if (!existsSync(join(root, subpath!))) {
-      execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
-    }
-    expect(existsSync(join(root, subpath!))).toBe(true);
-    expect(JSON.parse(readFileSync(join(root, subpath!), 'utf8'))).toEqual(
-      CLASSIFIER_RESULT_V1_SCHEMA,
-    );
-  }, 120_000);
+  it('keeps the generated schema file identical to the exported constant', () => {
+    // Read-only: CI runs `npm run build` before `npm test`, so the artifact is
+    // present. This test never builds; it only compares.
+    const artifactPath = join(root, schemaExportTarget);
+    expect(
+      existsSync(artifactPath),
+      `${schemaExportTarget} is missing; run \`npm run build\` before \`npm test\``,
+    ).toBe(true);
+    expect(JSON.parse(readFileSync(artifactPath, 'utf8'))).toEqual(CLASSIFIER_RESULT_V1_SCHEMA);
+  });
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-001.2.1).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.

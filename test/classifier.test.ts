@@ -56,6 +56,37 @@ describe('classifier result validation', () => {
     ).toThrow('$.evidence_refs[1]');
   });
 
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.2).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects a boolean result with no decision field', () => {
+    expect(
+      validateClassifierResultV1({
+        schema_version: 1,
+        kind: 'boolean',
+        confidence: 0.8,
+        evidence_refs: ['source-a'],
+      }),
+    ).toEqual({ valid: false, issue: { path: '$.decision', message: 'must be a boolean' } });
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.3).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects a ranking item with no score field', () => {
+    expect(
+      validateClassifierResultV1({
+        schema_version: 1,
+        kind: 'ranking',
+        items: [{ id: 'a', confidence: 0.7, evidence_refs: [] }],
+      }),
+    ).toEqual({
+      valid: false,
+      issue: {
+        path: '$.items[0].score',
+        message: 'must be a finite number from 0 through 1',
+      },
+    });
+  });
+
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.6).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
   it('rejects duplicate ranking ids and ascending scores', () => {
@@ -163,6 +194,20 @@ describe('classifier expected labels and scoring', () => {
         weights: { a: 1 },
       }),
     ).toThrow('$.weights');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.2).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects a boolean expected label that is absent or not a boolean', () => {
+    expect(() => parseClassifierExpectedV1({ schema_version: 1, kind: 'boolean' })).toThrow(
+      '$.label',
+    );
+    expect(() =>
+      parseClassifierExpectedV1({ schema_version: 1, kind: 'boolean', label: 'yes' }),
+    ).toThrow('$.label');
+    expect(() =>
+      parseClassifierExpectedV1({ schema_version: 1, kind: 'boolean', label: 1 }),
+    ).toThrow('$.label');
   });
 
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.4).

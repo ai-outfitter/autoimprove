@@ -19,5 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # Build first: the package tests compare the generated classifier schema
+      # artifact against the exported constant instead of building it themselves.
       - run: npm run build
+      - run: npm test

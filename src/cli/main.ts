@@ -69,7 +69,7 @@ export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Pr
     return 0;
   }
   if (args.positionals.length !== 1 || args.positionals[0] !== 'train') {
-    io.err('autoimprove: expected exactly one command: train');
+    io.err('autoimprove: expected exactly one command: train or score-classifier');
     io.err(USAGE);
     return 2;
   }
@@ -149,8 +149,8 @@ async function runScoreClassifier(argv: readonly string[], io: CliIo): Promise<n
     io.out(JSON.stringify(score));
     return 0;
   } catch (err) {
-    const prefix = err instanceof ClassifierValidationError ? 'classifier validation error' : 'classifier error';
-    io.err(`${prefix}: ${message(err)}`);
+    const kind = err instanceof ClassifierValidationError ? 'classifier validation error' : 'classifier error';
+    io.err(`autoimprove: ${kind}: ${message(err)}`);
     return 2;
   }
 }
