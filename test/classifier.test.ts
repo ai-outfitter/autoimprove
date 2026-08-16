@@ -1,0 +1,287 @@
+// PINNED REQUIREMENT TESTS. Tests below marked with a HARD REQUIREMENT
+// comment validate docs/requirements/AIMP-003-classifier-results.md. To change one,
+// amend AIMP-003 FIRST, then update the test in the same change.
+import { describe, expect, it } from 'vitest';
+
+import {
+  CLASSIFIER_RESULT_V1_SCHEMA,
+  aggregateBooleanClassifierMetrics,
+  aggregateRankingClassifierMetrics,
+  parseClassifierExpectedV1,
+  parseClassifierResultV1,
+  scoreClassifierResult,
+  validateClassifierResultV1,
+  type BooleanClassifierCaseV1,
+  type BooleanClassifierResultV1,
+  type RankingClassifierCaseV1,
+  type RankingClassifierResultV1,
+} from '../src/index.js';
+
+const booleanResult: BooleanClassifierResultV1 = {
+  schema_version: 1,
+  kind: 'boolean',
+  decision: true,
+  confidence: 0.8,
+  evidence_refs: ['source-a'],
+};
+
+describe('classifier result validation', () => {
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.1).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('accepts independent boolean and ranking result modes', () => {
+    expect(parseClassifierResultV1(booleanResult)).toEqual(booleanResult);
+    expect(
+      parseClassifierResultV1({
+        schema_version: 1,
+        kind: 'ranking',
+        items: [
+          { id: 'a', score: 0.9, confidence: 0.8, evidence_refs: ['source-a'] },
+          { id: 'b', score: 0.7, confidence: 0.6, evidence_refs: [] },
+        ],
+      }),
+    ).toMatchObject({ kind: 'ranking' });
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.4).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects invalid probabilities and duplicate evidence references', () => {
+    expect(() => parseClassifierResultV1({ ...booleanResult, confidence: Number.NaN })).toThrow(
+      '$.confidence',
+    );
+    expect(() => parseClassifierResultV1({ ...booleanResult, confidence: 1.01 })).toThrow(
+      '$.confidence',
+    );
+    expect(() =>
+      parseClassifierResultV1({ ...booleanResult, evidence_refs: ['source-a', 'source-a'] }),
+    ).toThrow('$.evidence_refs[1]');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.6).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects duplicate ranking ids and ascending scores', () => {
+    const item = { id: 'a', score: 0.8, confidence: 0.7, evidence_refs: [] };
+    expect(() =>
+      parseClassifierResultV1({ schema_version: 1, kind: 'ranking', items: [item, item] }),
+    ).toThrow('$.items[1].id');
+    expect(() =>
+      parseClassifierResultV1({
+        schema_version: 1,
+        kind: 'ranking',
+        items: [item, { ...item, id: 'b', score: 0.9 }],
+      }),
+    ).toThrow('$.items[1].score');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.1.7).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects unknown properties and reports the first field path', () => {
+    const validation = validateClassifierResultV1({ ...booleanResult, explanation: 'hidden' });
+    expect(validation).toEqual({
+      valid: false,
+      issue: { path: '$.explanation', message: 'is not allowed' },
+    });
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.1).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('exports a strict Draft 2020-12 schema with a stable id', () => {
+    expect(CLASSIFIER_RESULT_V1_SCHEMA.$schema).toBe(
+      'https://json-schema.org/draft/2020-12/schema',
+    );
+    expect(CLASSIFIER_RESULT_V1_SCHEMA.$id).toBe(
+      'https://ai-outfitter.dev/schemas/classifier-result-v1.schema.json',
+    );
+    expect(CLASSIFIER_RESULT_V1_SCHEMA.oneOf).toHaveLength(2);
+    expect(CLASSIFIER_RESULT_V1_SCHEMA.oneOf.every((mode) => !mode.additionalProperties)).toBe(
+      true,
+    );
+  });
+});
+
+describe('classifier expected labels and scoring', () => {
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.3).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('validates ranking expected labels', () => {
+    expect(
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a'],
+        relevance_grades: { a: 3, b: 1 },
+        binary_labels: { a: true, b: false },
+      }),
+    ).toMatchObject({ kind: 'ranking', required_ids: ['a'] });
+    expect(() =>
+      parseClassifierExpectedV1({
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a', 'a'],
+      }),
+    ).toThrow('$.required_ids[1]');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.4).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('rejects a result and expected label with different modes', () => {
+    expect(() =>
+      scoreClassifierResult(booleanResult, {
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: [],
+      }),
+    ).toThrow('$.kind');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.5).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('converts decision confidence into positive probability and Brier score', () => {
+    const score = scoreClassifierResult(
+      { ...booleanResult, decision: false, confidence: 0.8 },
+      { schema_version: 1, kind: 'boolean', label: false },
+    );
+    expect(score).toMatchObject({ hard: 1, soft: 0.96 });
+    expect(score.metrics).toMatchObject({ kind: 'boolean', accuracy: 1 });
+    if (score.metrics.kind !== 'boolean') throw new Error('expected boolean metrics');
+    expect(score.metrics.positiveProbability).toBeCloseTo(0.2);
+    expect(score.metrics.brier).toBeCloseTo(0.04);
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.7).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('sets a boolean failure reason when the decision is incorrect', () => {
+    const score = scoreClassifierResult(booleanResult, {
+      schema_version: 1,
+      kind: 'boolean',
+      label: false,
+    });
+    expect(score.hard).toBe(0);
+    expect(score.soft).toBeCloseTo(0.36);
+    expect(score.failReason).toContain('does not match');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.9).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('scores ranking recall, reciprocal rank, nDCG, and labeled confidence', () => {
+    const result: RankingClassifierResultV1 = {
+      schema_version: 1,
+      kind: 'ranking',
+      items: [
+        { id: 'a', score: 0.9, confidence: 0.8, evidence_refs: ['source-a'] },
+        { id: 'x', score: 0.8, confidence: 0.4, evidence_refs: ['source-x'] },
+        { id: 'b', score: 0.7, confidence: 0.6, evidence_refs: ['source-b'] },
+      ],
+    };
+    const score = scoreClassifierResult(
+      result,
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        required_ids: ['a', 'b'],
+        relevance_grades: { a: 3, b: 2 },
+        binary_labels: { a: true, x: false },
+      },
+      { k: 2 },
+    );
+    const expectedNdcg = 7 / (7 + 3 / Math.log2(3));
+    expect(score.hard).toBe(0);
+    expect(score.metrics).toMatchObject({
+      kind: 'ranking',
+      k: 2,
+      recallAtK: 0.5,
+      reciprocalRank: 1,
+      labeledItems: 2,
+      brier: 0.1,
+      calibration: 0.9,
+    });
+    if (score.metrics.kind !== 'ranking') throw new Error('expected ranking metrics');
+    expect(score.metrics.ndcgAtK).toBeCloseTo(expectedNdcg);
+    expect(score.soft).toBeCloseTo(0.5 * 0.5 + 0.3 * expectedNdcg + 0.2 * 0.9);
+    expect(score.failReason).toContain('b');
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.3.12).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('uses zero calibration when ranking labels are absent', () => {
+    const score = scoreClassifierResult(
+      {
+        schema_version: 1,
+        kind: 'ranking',
+        items: [{ id: 'a', score: 1, confidence: 1, evidence_refs: [] }],
+      },
+      { schema_version: 1, kind: 'ranking', required_ids: ['a'] },
+    );
+    expect(score).toMatchObject({ hard: 1, soft: 0.8 });
+    expect(score.metrics).toMatchObject({ kind: 'ranking', k: 20, calibration: 0 });
+    expect(score.metrics).not.toHaveProperty('brier');
+  });
+});
+
+describe('classifier batch metrics', () => {
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.4.1).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('aggregates boolean confusion and calibration metrics', () => {
+    const cases: BooleanClassifierCaseV1[] = [
+      [true, true],
+      [true, false],
+      [false, true],
+      [false, false],
+    ].map(([decision, label]) => ({
+      result: { ...booleanResult, decision: decision!, confidence: 1 },
+      expected: { schema_version: 1, kind: 'boolean', label: label! },
+    }));
+    expect(aggregateBooleanClassifierMetrics(cases)).toEqual({
+      count: 4,
+      accuracy: 0.5,
+      precision: 0.5,
+      recall: 0.5,
+      f1: 0.5,
+      meanBrier: 0.5,
+    });
+    expect(aggregateBooleanClassifierMetrics([])).toEqual({
+      count: 0,
+      accuracy: 0,
+      precision: 0,
+      recall: 0,
+      f1: 0,
+      meanBrier: 0,
+    });
+  });
+
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.4.3).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('aggregates ranking retrieval and per-item Brier metrics', () => {
+    const makeResult = (confidence: number): RankingClassifierResultV1 => ({
+      schema_version: 1,
+      kind: 'ranking',
+      items: [{ id: 'a', score: 1, confidence, evidence_refs: [] }],
+    });
+    const cases: RankingClassifierCaseV1[] = [
+      {
+        result: makeResult(1),
+        expected: {
+          schema_version: 1,
+          kind: 'ranking',
+          required_ids: ['a'],
+          binary_labels: { a: true },
+        },
+      },
+      {
+        result: makeResult(0),
+        expected: {
+          schema_version: 1,
+          kind: 'ranking',
+          required_ids: ['a'],
+          binary_labels: { a: true },
+        },
+      },
+    ];
+    expect(aggregateRankingClassifierMetrics(cases, { k: 1 })).toEqual({
+      count: 2,
+      k: 1,
+      recallAtK: 1,
+      mrr: 1,
+      ndcgAtK: 1,
+      meanBrier: 0.5,
+    });
+  });
+});

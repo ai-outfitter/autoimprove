@@ -33,6 +33,9 @@ export const USAGE = [
   '  --config <path>  JSON config file describing skill, tasks, runner, model, train',
   '  --resume         continue from an existing state file',
   '  --dry-run        validate the config and print the plan; runs nothing',
+  '  --result <path>  classifier result JSON file',
+  '  --expected <path> hidden expected-label JSON file',
+  '  --k <N>          positive ranking cutoff; defaults to 20',
   '  -h, --help       show this help',
 ].join('\n');
 

@@ -28,6 +28,19 @@ describe('package self-containment', () => {
     expect(packageJson['files']).toEqual(['dist', 'README.md', 'LICENSE']);
   });
 
+  // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-003.2.2).
+  // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
+  it('exports the generated classifier schema from the dist package files', () => {
+    expect(packageJson['exports']).toMatchObject({
+      './schemas/classifier-result-v1.json':
+        './dist/schemas/classifier-result-v1.schema.json',
+    });
+    expect(packageJson['files']).toContain('dist');
+    expect(packageJson['scripts']).toMatchObject({
+      build: expect.stringContaining('write-classifier-schema.mjs'),
+    });
+  });
+
   // THIS TEST VALIDATES A HARD REQUIREMENT (AIMP-001.2.1).
   // YOU MUST NOT MODIFY THIS TEST UNLESS THE REQUIREMENT CHANGES.
   it('embeds all optimizer prompts as TypeScript constants with no file loading', () => {
