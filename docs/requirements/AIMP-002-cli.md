@@ -3,10 +3,11 @@
 ## Overview
 
 The autoimprove CLI is a deliberately thin shell around the library's
-`train()` loop: exactly one command (`autoimprove train --config <path>`),
-a JSON config file, a shell-command task runner, and a shell-command or
-HTTP optimizer model. It exists so a host can train a skill without
-writing TypeScript; the library story stays primary. This document states
+`train()` loop. It also includes the deterministic `score-classifier` adapter
+that AIMP-003 defines. The training command uses a JSON config file, a
+shell-command task runner, and a shell-command or HTTP optimizer model. It
+exists so a host can train a skill without writing TypeScript. The library
+story stays primary. This document states
 the normative obligations of that surface: the single-command curation
 rule, named-field config validation, dry-run isolation, the
 runner-command stdout contract, shell-escaped placeholder substitution,
@@ -26,9 +27,9 @@ AIMP-001.8 governs this document unchanged (see AIMP-002.6).
 
 ### AIMP-002.1: Command Surface
 
-1. The CLI MUST expose exactly one command, `train`; invoking it with any other command word, or with none, MUST print usage and exit with code 2.
+1. The CLI MUST expose `train` and the `score-classifier` adapter from AIMP-003. It MUST print usage and exit with code 2 for another command or no command.
 2. The `train` command MUST accept exactly three flags beyond `--help`: `--config <path>` (REQUIRED), `--resume`, and `--dry-run`; an unknown flag MUST print usage and exit with code 2.
-3. The CLI MUST NOT add init, scaffolding, plugin, or any second command.
+3. The CLI MUST NOT add init, scaffolding, plugin, or another command without a new requirements amendment.
 
 ### AIMP-002.2: Config Validation
 

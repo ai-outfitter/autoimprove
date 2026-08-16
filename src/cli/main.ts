@@ -1,10 +1,16 @@
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { train } from '../train.js';
 import { constantScheduler, cosineScheduler } from '../schedulers.js';
+import {
+  ClassifierValidationError,
+  parseClassifierExpectedV1,
+  parseClassifierResultV1,
+  scoreClassifierResult,
+} from '../classifier.js';
 import type { Logger } from '../types.js';
 import { ConfigError, loadCliConfig, type LoadedConfig, type ModelConfig } from './config.js';
 import { createCommandRunner } from './runner.js';
@@ -12,8 +18,9 @@ import { createModelClient } from './model.js';
 
 /**
  * The CLI is a thin shell around the library's `train()` loop: exactly one
- * command (`autoimprove train --config <path>`), no scaffolding, no plugin
- * system, zero runtime dependencies (AIMP-002.1, AIMP-002.6). Config
+ * training command, one deterministic classifier-scoring adapter, no
+ * scaffolding, no plugin system, and zero runtime dependencies (AIMP-002.1,
+ * AIMP-002.6, AIMP-003.5). Config
  * validation failures name the first bad field and exit 2; `--dry-run`
  * validates and prints the plan without invoking any runner or model
  * command; runtime failures exit 1.
@@ -21,6 +28,7 @@ import { createModelClient } from './model.js';
 
 export const USAGE = [
   'Usage: autoimprove train --config <path> [--resume] [--dry-run]',
+  '       autoimprove score-classifier --result <path> --expected <path> [--k N]',
   '',
   '  --config <path>  JSON config file describing skill, tasks, runner, model, train',
   '  --resume         continue from an existing state file',
@@ -40,6 +48,10 @@ const defaultIo: CliIo = {
 
 /** Run the CLI. Returns the process exit code (0 ok, 1 runtime, 2 usage/config). */
 export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
+  if (argv[0] === 'score-classifier') {
+    return runScoreClassifier(argv.slice(1), io);
+  }
+
   let args: ReturnType<typeof parseCliArgs>;
   try {
     args = parseCliArgs(argv);
@@ -96,6 +108,55 @@ export async function runCli(argv: readonly string[], io: CliIo = defaultIo): Pr
   return runTrain(config, io);
 }
 
+async function runScoreClassifier(argv: readonly string[], io: CliIo): Promise<number> {
+  let args: ReturnType<typeof parseClassifierCliArgs>;
+  try {
+    args = parseClassifierCliArgs(argv);
+  } catch (err) {
+    io.err(`autoimprove: ${message(err)}`);
+    io.err(USAGE);
+    return 2;
+  }
+
+  if (args.values.help === true) {
+    io.out(USAGE);
+    return 0;
+  }
+  if (args.positionals.length !== 0) {
+    io.err('autoimprove: score-classifier does not accept positional arguments');
+    io.err(USAGE);
+    return 2;
+  }
+  const resultPath = args.values.result;
+  const expectedPath = args.values.expected;
+  if (resultPath === undefined || expectedPath === undefined) {
+    io.err('autoimprove: score-classifier requires --result and --expected');
+    io.err(USAGE);
+    return 2;
+  }
+
+  let k: number | undefined;
+  if (args.values.k !== undefined) {
+    k = Number(args.values.k);
+    if (!Number.isInteger(k) || k <= 0) {
+      io.err('autoimprove: --k must be a positive integer');
+      return 2;
+    }
+  }
+
+  try {
+    const result = parseClassifierResultV1(await readJsonFile(resultPath));
+    const expected = parseClassifierExpectedV1(await readJsonFile(expectedPath));
+    const score = scoreClassifierResult(result, expected, k === undefined ? {} : { k });
+    io.out(JSON.stringify(score));
+    return 0;
+  } catch (err) {
+    const prefix = err instanceof ClassifierValidationError ? 'classifier validation error' : 'classifier error';
+    io.err(`${prefix}: ${message(err)}`);
+    return 2;
+  }
+}
+
 function parseCliArgs(argv: readonly string[]) {
   return parseArgs({
     args: [...argv],
@@ -107,6 +168,33 @@ function parseCliArgs(argv: readonly string[]) {
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
+}
+
+function parseClassifierCliArgs(argv: readonly string[]) {
+  return parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    options: {
+      result: { type: 'string' },
+      expected: { type: 'string' },
+      k: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  });
+}
+
+async function readJsonFile(path: string): Promise<unknown> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    throw new Error(`${path}: cannot read JSON file: ${message(err)}`);
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (err) {
+    throw new Error(`${path}: invalid JSON: ${message(err)}`);
+  }
 }
 
 // --- dry run --------------------------------------------------------------------
